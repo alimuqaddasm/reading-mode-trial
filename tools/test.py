@@ -145,6 +145,14 @@ async def A(p):
     await note(pg, 'offline words'); await pg.close(); pg = watch(await c.new_page()); await pg.goto(url + L)
     ck('A comment typed offline survives closing at once', await until(lambda: pg.evaluate(VALS + ".includes('offline words')"))); ck('A nothing sent yet', g.puts == 0 and 'waiting' in await pg.inner_text('#save'))
     await offline(c, g, False); ck('A back online: comment sent by itself', await until(lambda: any(n['text'] == 'offline words' for n in g.N()['notes'].values()), 25)); ck('A no page errors', not pg.errs, pg.errs); await c.close()
+LINES = "[...document.querySelectorAll('.row[data-b]')].map(r=>[r.dataset.b,Math.round(r.getBoundingClientRect().top)]).filter(x=>x[1]>250&&x[1]<860)"
+async def still(pg):  # the lines on screen, once fonts and layout have settled
+    a = None; await pg.evaluate("document.fonts.ready.then(()=>1)")
+    for _ in range(15):
+        b = await pg.evaluate(LINES)
+        if b == a: return b
+        a = b; await asyncio.sleep(1.2)
+    return a
 async def B(p):  # real one-minute timer, nothing is touched
     srv, url, d, c, g, pg = await start(p, 'B'); await cards(pg); await getall(pg); await pg.goto(url + L); await rows(pg)
     P = "[...document.querySelectorAll('.row[data-b]')].map(r=>[r.dataset.b,Math.round(r.getBoundingClientRect().top)]).filter(x=>x[1]>250&&x[1]<860)"
@@ -163,9 +171,12 @@ async def C(p):
     ck('C changed in two places: both kept', await until(lambda: texts() == ['PHONE', 'first more words typed LAPTOP'], 25), texts()); ck('C no page errors', not pg.errs, pg.errs); await c.close()
 async def D(p):
     srv, url, d, c, g, pg = await start(p, 'D'); await cards(pg); await until(lambda: pg.evaluate("!!navigator.serviceWorker.controller")); await pg.reload(); await cards(pg)
+    await pg.goto(url + L); await rows(pg); await pg.evaluate("document.querySelectorAll('.row[data-b]')[20].scrollIntoView()"); y = await still(pg); cut = []; loads = []
+    pg.on('requestfailed', lambda r: cut.append(r.url) if r.is_navigation_request() else None); pg.on('load', lambda *_: loads.append(1))
     f = d / 'app.js'; t = f.read_text(encoding='utf-8'); f.write_text(t.replace('>Trial</span>', '>TrialTwo</span>'), encoding='utf-8', newline='\n'); stamp(d); good = f.read_bytes(); assert good != t.encode(); f.write_bytes(good + b'//half')
     await pg.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update()).catch(()=>0)"); await asyncio.sleep(3); ck('D half-published page is refused, old one works', await pg.locator('.trial').inner_text() == 'Trial')
-    f.write_bytes(good); ck('D new page version comes in by itself', await until(lambda: pg.evaluate("document.querySelector('.trial').textContent=='TrialTwo'"), 80)); ck('D no page errors', not pg.errs, pg.errs); await c.close()
+    f.write_bytes(good); ck('D new page version comes in by itself', await until(lambda: pg.evaluate("document.querySelector('.trial').textContent=='TrialTwo'"), 80)); await rows(pg); y2 = await still(pg)
+    ck('D same lesson and place after it', await pg.evaluate('location.hash') == L and y and y2 and y[0][0] == y2[0][0] and abs(y[0][1] - y2[0][1]) < 30, (y[:2], y2[:2])); ck('D reloads once only', len(loads) == 1 and not cut, (loads, cut)); ck('D no page errors', not pg.errs, pg.errs); await c.close()
 async def E(p):
     srv, url, d, c, g, pg = await start(p, 'E'); await cards(pg); edit(g, 'reading/index.json', lambda i: i['courses'].append(course('newc', 'NEWCOURSE', 'NC')))
     ck('E a new course shows in the open library by itself', await until(lambda: has(pg, 'NEWCOURSE'), 75)); ck('E no page errors', not pg.errs, pg.errs); await c.close()

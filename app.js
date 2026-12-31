@@ -148,7 +148,7 @@ async function load() {
     }
     await Promise.all([readIndex(), fonts]);
     NET.ready = true; await route(); showState();
-    try { const p = JSON.parse(sessionStorage.getItem('rmt.place')); sessionStorage.removeItem('rmt.place'); if (p && p.h === location.hash) backTo(p); } catch (e) {}
+    try { const p = JSON.parse(sessionStorage.getItem('rmt.place')); sessionStorage.removeItem('rmt.place'); if (p && p.h === location.hash) holdAt(p); } catch (e) {}
     net.then(async () => { await takeIn(); if (NET.full) download(true); }).catch(() => {});
     clearInterval(tick); tick = setInterval(freshen, 60000); clearInterval(FRESH.timer); FRESH.timer = setInterval(showFresh, 5000);
   } catch (e) { $('#failmsg').textContent = e.message || String(e); screen('fail'); }
@@ -158,7 +158,7 @@ async function load() {
    Once a minute, and at once when the internet or the window comes back: comments both ways, lessons, audio, badges, and
    the page's own files. What is on screen is redrawn in place, at the same line; never under someone who is typing,
    selecting or in an open box, where it waits for them to finish. */
-const FRESH = { changed: new Set(), view: false, page: false, timer: 0, typed: 0, slow: 0, reg: null, run: null };
+const FRESH = { changed: new Set(), view: false, page: false, timer: 0, typed: 0, slow: 0, left: 0, reg: null, run: null };
 function freshen() { return FRESH.run || (FRESH.run = freshen1().catch(() => {}).finally(() => { FRESH.run = null; })); }
 async function freshen1() {
   if (!NET.ready || S.gone) return;
@@ -194,12 +194,16 @@ function backTo(p) {
   const f = () => { const r = p.b && document.getElementById('r-' + p.b); if (r) scrollBy(0, r.getBoundingClientRect().top - p.off); else scrollTo(0, p.y); };
   f(); requestAnimationFrame(f);
 }
+function holdAt(p) { // after a reload: fonts and cards still move the text for a moment; keep the line until the reader does something
+  const ev = ['wheel', 'touchstart', 'pointerdown', 'keydown'], end = () => { clearInterval(t); ev.forEach(k => removeEventListener(k, end, true)); };
+  const t = setInterval(() => { if (location.hash === p.h) backTo(p); else end(); }, 150); ev.forEach(k => addEventListener(k, end, true)); setTimeout(end, 4000); backTo(p);
+}
 async function showFresh() {
-  if (S.gone || !NET.ready || FRESH.on || $('#app').hidden || busy()) return;
+  if (S.gone || !NET.ready || FRESH.on || Date.now() - FRESH.left < 20000 || $('#app').hidden || busy()) return; // left: already reloading; a second reload cuts off the first and the Windows program takes that for no internet
   FRESH.on = true;
   try {
     if (FRESH.page && !DL.on && !(AU.el && !AU.el.paused)) { // a newer version of the page itself is ready
-      await persist(); if (S.disk || busy()) return; savePos(); sessionStorage.setItem('rmt.place', JSON.stringify(place())); location.reload(); return;
+      await persist(); if (S.disk || busy()) return; savePos(); sessionStorage.setItem('rmt.place', JSON.stringify(place())); FRESH.left = Date.now(); location.reload(); return;
     }
     if (!FRESH.view) return;
     const h = location.hash; for (const d of [...DEPS]) if (!cache[d] && shaOf('reading/' + d)) await data(d); // all here first, so the view never goes blank
