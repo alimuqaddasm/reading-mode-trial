@@ -1,0 +1,106 @@
+# Every 10 minutes (GitHub is sometimes late): is something new live on Reading Mode? If so, join it into this offline page,
+# test it, and publish it. The Windows program then takes it in by itself. If it cannot be joined or fails a test, nothing
+# is published and an issue is opened here that says why. Uses only this repo's own short-lived token: no stored key.
+name: Take in Reading Mode changes
+on:
+  schedule:
+    - cron: '3-59/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Test the page and publish it again even when nothing is new
+        type: boolean
+        default: false
+concurrency: { group: take-in, cancel-in-progress: false }
+permissions: { contents: write, pages: write, issues: write }
+env:
+  GH_REPO: ${{ github.repository }}
+  LABEL: not-taken-in
+jobs:
+  take-in:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: main, path: here, persist-credentials: false }
+      - uses: actions/checkout@v7
+        with: { repository: alimuqaddasm/reading-mode, ref: gh-pages, path: live, persist-credentials: false }
+      - name: Is something new?
+        id: look
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set -euo pipefail
+          read -r state fp < <(python3 here/tools/join.py live --look)
+          known=$(gh issue list --label "$LABEL" --state open --json title --jq "[.[] | select(.title | contains(\"$fp\"))] | length")
+          echo "state=$state fp=$fp already reported=$known"
+          go=false; if [ "$state" = new ] && [ "$known" = 0 ]; then go=true; fi
+          { echo "fp=$fp"; echo "go=$go"; } >> "$GITHUB_OUTPUT"
+          if [ "$state" = same ]; then for n in $(gh issue list --label "$LABEL" --state open --json number --jq '.[].number'); do gh issue close "$n" -c 'No longer needed: the program matches Reading Mode.'; done; fi
+      - name: Join
+        id: join
+        if: steps.look.outputs.go == 'true'
+        run: |
+          set +e; python3 here/tools/join.py live > why.txt; c=$?; cat why.txt
+          if [ $c = 3 ]; then echo "stopped=true" >> "$GITHUB_OUTPUT"; elif [ $c != 0 ]; then exit $c; fi
+      - name: Test
+        id: test
+        if: steps.join.outputs.stopped != 'true' && (steps.look.outputs.go == 'true' || inputs.test)
+        run: |
+          python3 -m venv v && v/bin/pip -q install playwright==1.63.0
+          set +e
+          for i in 1 2; do
+            timeout 300 v/bin/python here/tools/test.py live > out.txt 2>&1; c=$?; cat out.txt
+            [ $c = 0 ] && exit 0
+            { echo 'The joined page failed its tests twice:'; echo; grep -v '^PASS' out.txt | tail -30; } > why.txt
+          done
+          echo "stopped=true" >> "$GITHUB_OUTPUT"
+      - name: Save
+        if: steps.look.outputs.go == 'true' && steps.join.outputs.stopped != 'true' && steps.test.outputs.stopped != 'true'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set -euo pipefail
+          from=$(git -C live rev-parse --short HEAD); cd here
+          git config user.name 'github-actions[bot]'; git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A; git status --short; git commit -q -m "Take in Reading Mode $from"
+          git push -q "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git" HEAD:main
+          for n in $(gh issue list --label "$LABEL" --state open --json number --jq '.[].number'); do gh issue close "$n" -c "Solved: Reading Mode $from has been taken in."; done
+      - name: Publish and check
+        if: steps.join.outputs.stopped != 'true' && steps.test.outputs.stopped != 'true'
+        env: { GH_TOKEN: '${{ github.token }}', AGAIN: '${{ inputs.test }}' }
+        run: |
+          set -euo pipefail; cd here
+          site=https://alimuqaddasm.github.io/reading-mode-trial
+          want=$(grep -oP "const VERSION = '\K[0-9a-f]+" sw.js)
+          is() { curl -fsS --max-time 20 "$site/sw.js?t=$RANDOM$(date +%s)" | grep -oP "const VERSION = '\K[0-9a-f]+" || true; }
+          if [ "$(is)" = "$want" ] && [ "$AGAIN" != true ]; then echo "$want is live"; exit 0; fi
+          gh api -X POST "repos/$GH_REPO/pages/builds" --jq .status
+          for i in $(seq 40); do
+            sleep 10
+            if [ "$(is)" = "$want" ] && [ "$(gh api "repos/$GH_REPO/pages/builds/latest" --jq .status)" = built ]; then
+              python3 - "$site" <<'P'
+          import hashlib, json, re, sys, time, urllib.request
+          f = json.loads(re.search(r'const FILES = (.*);', open('sw.js', encoding='utf-8').read())[1])
+          bad = [n for n, h in f.items() if hashlib.sha256(urllib.request.urlopen(f'{sys.argv[1]}/{n}?t={time.time()}', timeout=30).read()).hexdigest()[:16] != h]
+          print(len(f) - len(bad), 'of', len(f), 'files live and exact', bad); sys.exit(bool(bad))
+          P
+              exit 0
+            fi
+          done
+          echo 'The new page did not come online in time; the next look tries again.'; exit 1
+      - name: Say why it was not taken in
+        if: steps.join.outputs.stopped == 'true' || steps.test.outputs.stopped == 'true'
+        env: { GH_TOKEN: '${{ github.token }}', FP: '${{ steps.look.outputs.fp }}' }
+        run: |
+          gh label create "$LABEL" --color D93F0B --force >/dev/null
+          { echo 'A change on Reading Mode has not reached the Windows program. The program keeps working with the version it has, and new lessons, audio and comments still arrive.'; echo; echo '```'; head -c 3000 why.txt; echo '```'; echo; echo "To solve it, ask a Claude chat: \"Join the live Reading Mode change into reading-mode-trial by hand\" and give it this link."; } > body.md
+          gh issue create --label "$LABEL" --title "Reading Mode change not in the Windows program yet ($FP)" --body-file body.md
+      - name: Keep this job switched on
+        if: always()   # GitHub switches off timed jobs in a public repo after 60 quiet days
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set -euo pipefail
+          last=$(gh api "repos/$GH_REPO/commits/main" --jq .commit.committer.date)
+          if [ $(( $(date +%s) - $(date -d "$last" +%s) )) -gt 3456000 ]; then
+            old=$(gh api "repos/$GH_REPO/contents/tools/still-on.txt" --jq .sha 2>/dev/null || true); case "$old" in *[!0-9a-f]*) old=;; esac
+            gh api -X PUT "repos/$GH_REPO/contents/tools/still-on.txt" -f message='Still switched on' -f content="$(date -u +%F | base64)" ${old:+-f sha=$old} --jq .commit.sha
+          else echo 'Not needed yet'; fi
