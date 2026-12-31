@@ -496,4 +496,3 @@ details.dd .menu .mbab{position:sticky;top:-6px;background:var(--paper);font-fam
 .mcard.mine.folded{opacity:.6;padding:5px 13px}
 .mcard.mine.folded>q,.mcard.mine.folded>textarea,.mcard.mine.folded>.tags{display:none}
 .mcard.mine.folded .fs{display:block;font-size:13px;color:var(--soft);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* first run of the take-in job */
