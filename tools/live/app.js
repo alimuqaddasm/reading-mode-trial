@@ -270,7 +270,7 @@ function topBar(o) {
     <a class="brand" href="#"><span class="mk">${ICON.book}</span>Reading Mode</a>${o.path || `<nav class="crumb" aria-label="Where you are">${crumbs}</nav>`}<span class="tools"><span class="save" id="save"></span>${badgeBar()}
     <a class="btn" href="${esc(wm)}" target="wm" title="Open this place in the Work Map">${ICON.wm}Work Map</a>
     <button type="button" class="btn icon" id="bTheme" aria-label="Dark or light">${ICON.moon}</button>
-    <button type="button" class="btn" id="bForget" title="Remove your key from this browser">Forget this key</button></span></div>`;
+    <button type="button" class="btn" id="bForget" title="Remove your key from this browser">Forget key</button></span></div>`;
   if (o.second) h += `<div class="top2">${o.second}</div>`;
   $('#top').innerHTML = h;
   $('#bForget').onclick = () => { if (dirty || saving) { toast('Wait a moment: your last note is still saving.'); return; } closePlayer(); closeDrawer(); setKey(''); S.index = null; S.cur = null; S.notes = { notes: {}, marks: {} }; $('#view').innerHTML = ''; connect('Your key was removed from this browser.'); };
